@@ -140,7 +140,7 @@ CALEB-EDITS IS Caleb McMains CHANGES TO TRY AND SOLVE A FEW ISSUE HE WAS HAVING
 
 // Post processor version in format year month day . version => yyyymmdd.v and author name
 {
-  POST_VERSION = "v20261207.1";
+  POST_VERSION = "v20261207.2";
   AUTHOR_NAME = "Nuno Vaz Oliveira";
   CONTRIBUTOR_NAME = "Caleb McMains"; // [ADDED THIS ONLY SO I COULD DISTINGUISH WHICH POST PROCESS WAS MY EDITS]
 }
@@ -401,9 +401,6 @@ groupDefinitions = {
     maxZ: -Infinity,
   };
 
-  // The highest feed rate used on cutting moves (not counting moves sped up at the retract height), for work_speed
-  var maxCuttingFeed = 0;
-
   // Holds the Snapmaker header text until onClose, when the line count and toolpath extents are known and can be
   // filled in. Snapmaker uses file_total_lines to show progress and estimate remaining time.
   var snapmakerHeaderText = "";
@@ -490,6 +487,23 @@ function trackPosition(x, y, z) {
 // The formatExtent function formats one toolpath extent for the header, or 0 if no move ever set it
 function formatExtent(value) {
   return isFinite(value) ? xyzFormat.format(value) : "0";
+}
+
+// The maxCuttingFeed function returns the highest "Cutting feedrate" setting across all operations, or 0 if no
+// operation has one. This is the feed entered in Fusion 360, not lead-in, lead-out, ramp or plunge feeds, which
+// matches what Luban writes as work_speed.
+function maxCuttingFeed() {
+  var maxFeed = 0;
+  for (var i = 0; i < getNumberOfSections(); ++i) {
+    var section = getSection(i);
+    if (section.hasParameter("operation:tool_feedCutting")) {
+      maxFeed = Math.max(
+        maxFeed,
+        section.getParameter("operation:tool_feedCutting"),
+      );
+    }
+  }
+  return maxFeed;
 }
 
 // The totalMachiningTime function is a custom function to determine the machining time per operation
@@ -579,8 +593,14 @@ function writeSnapmakerHeader() {
   writeComment(localize("min_b(mm): " + "0"));
   writeComment(localize("min_z(mm): MIN_Z_PLACEHOLDER"));
 
-  // Writes the highest feed rate used when carving, filled in by onClose
-  writeComment(localize("work_speed(mm/minute): WORK_SPEED_PLACEHOLDER"));
+  // Writes the cutting feed rate (the highest "Cutting feedrate" setting across all operations)
+  var cuttingFeed = maxCuttingFeed();
+  writeComment(
+    localize(
+      "work_speed(mm/minute): " +
+        (cuttingFeed > 0 ? feedFormat.format(cuttingFeed) : "unknown"),
+    ),
+  );
 
   // Writes the feed rate used when not carving (G0 rapid moves)
   writeComment(localize("jog_speed(mm/minute): " + prop_retractFeedRate));
@@ -1105,9 +1125,6 @@ function onLinear(_x, _y, _z, feed) {
               "Ignoring Fusion 360 feed rate and using defined feed rate of " +
                 f,
             );
-        } else {
-          // A cutting move at Fusion 360's feed rate: remember the highest one for the header's work_speed
-          maxCuttingFeed = Math.max(maxCuttingFeed, feed);
         }
         // Normal case. Use feed rate specified and output next block
         writeBlock(gMotionModal.format(1), x, y, z, f);
@@ -1368,11 +1385,7 @@ function onClose() {
       .replace("MAX_Z_PLACEHOLDER", formatExtent(extents.maxZ))
       .replace("MIN_X_PLACEHOLDER", formatExtent(extents.minX))
       .replace("MIN_Y_PLACEHOLDER", formatExtent(extents.minY))
-      .replace("MIN_Z_PLACEHOLDER", formatExtent(extents.minZ))
-      .replace(
-        "WORK_SPEED_PLACEHOLDER",
-        maxCuttingFeed > 0 ? feedFormat.format(maxCuttingFeed) : "unknown",
-      );
+      .replace("MIN_Z_PLACEHOLDER", formatExtent(extents.minZ));
     write(header);
   }
   write(programText);
